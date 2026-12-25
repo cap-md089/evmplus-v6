@@ -74,6 +74,7 @@ FROM (
 		M.doc ->> '$.NameLast' AS NameLast
 	FROM ${schemaName}.NHQ_Member M
 	WHERE M.ORGID IN ${bindForArray(orgids)}
+	AND STR_TO_DATE(SUBSTR(M.doc ->> '$.Expiration', 1, 10), '%Y-%m-%d') >= CURDATE()
 	AND (
 		M.doc ->> '$.Type' = 'SENIOR'
 		OR (
