@@ -1901,6 +1901,8 @@ export interface StoredMemberPermissions {
 	member: MemberReference;
 	accountID: string;
 	permissions: MemberPermissions;
+	memberGrade?: string;
+	memberName?: string;
 }
 
 /**

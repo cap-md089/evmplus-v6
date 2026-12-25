@@ -23,15 +23,14 @@ import {
 	AsyncEither,
 	Either,
 	getFullMemberName,
+	getMemberName,
 	hasPermission,
 	Maybe,
 	Member,
 	MemberPermissions,
 	MemberReference,
 	parseStringMemberReference,
-	pipe,
 	stringifyMemberReference,
-	stripProp,
 	toReference,
 	Permissions,
 	getDefaultMemberPermissions,
@@ -62,7 +61,13 @@ interface PermissionAssignLoadingState {
 interface PermissionAssignLoadedState {
 	state: 'LOADED';
 
-	membersWithPermissions: Array<api.member.permissions.PermissionInformation & { name: string }>;
+	membersWithPermissions: Array<
+		api.member.permissions.PermissionInformation & {
+			active: boolean;
+			expiresSoon: boolean;
+			name: string;
+		}
+	>;
 	availableMembers: Member[];
 }
 
@@ -78,6 +83,38 @@ type PermissionAssignState = PermissionAssignUIState &
 interface PermissionInformation {
 	[key: string]: MemberPermissions;
 }
+
+const getStoredMemberName = (
+	permission: api.member.permissions.PermissionInformation,
+): string => {
+	const storedName = [permission.memberGrade, permission.memberName].filter(Boolean).join(' ');
+
+	return storedName || stringifyMemberReference(permission.member);
+};
+
+const isMemberActive = (member: Member): boolean => {
+	const now = new Date();
+
+	return (
+		member.type !== 'CAPNHQMember' ||
+		member.expirationDate >=
+			Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+	);
+};
+
+const memberExpiresSoon = (member: Member): boolean =>
+	member.type === 'CAPNHQMember' &&
+	isMemberActive(member) &&
+	member.expirationDate < Date.now() + 30 * 24 * 60 * 60 * 1000;
+
+const expirationLegendStyle: React.CSSProperties = {
+	border: '1px solid #ccc',
+	padding: 8,
+	marginBottom: 10,
+	backgroundColor: '#fafafa',
+	maxWidth: 500,
+	lineHeight: 1.4,
+};
 
 export default class PermissionAssign extends Page<PageProps, PermissionAssignState> {
 	public state: PermissionAssignState = {
@@ -114,16 +151,18 @@ export default class PermissionAssign extends Page<PageProps, PermissionAssignSt
 
 		const [availableMembers, permissions] = membersEither.value;
 
-		const getName = (member: MemberReference): string =>
-			pipe(
-				Maybe.map(getFullMemberName),
-				Maybe.orSome(stringifyMemberReference(member)),
-			)(Maybe.fromArray(availableMembers.filter(areMembersTheSame(member))));
+		const membersWithPermissions = permissions.map(perms => {
+			const availableMember = availableMembers.find(areMembersTheSame(perms.member));
 
-		const membersWithPermissions = permissions.map(perms => ({
-			...perms,
-			name: getName(perms.member),
-		}));
+			return {
+				...perms,
+				active: !!availableMember && isMemberActive(availableMember),
+				expiresSoon: !!availableMember && memberExpiresSoon(availableMember),
+				name: availableMember
+					? getFullMemberName(availableMember)
+					: getStoredMemberName(perms),
+			};
+		});
 
 		this.props.updateBreadCrumbs([
 			{
@@ -192,7 +231,19 @@ export default class PermissionAssign extends Page<PageProps, PermissionAssignSt
 		}
 
 		const children = state.membersWithPermissions.flatMap((value, index) => [
-			<Title key={`${stringifyMemberReference(value.member)}-1`}>{value.name}</Title>,
+			<Title id={value.name} key={`${stringifyMemberReference(value.member)}-1`}>
+				<span
+					style={
+						!value.active
+							? { color: 'red' }
+							: value.expiresSoon
+							? { color: 'orange' }
+							: undefined
+					}
+				>
+					{value.name}
+				</span>
+			</Title>,
 			<PermissionsEdit
 				name={`${stringifyMemberReference(value.member)}`}
 				key={`${stringifyMemberReference(value.member)}-2}`}
@@ -208,7 +259,14 @@ export default class PermissionAssign extends Page<PageProps, PermissionAssignSt
 		]);
 
 		return (
-			<SimpleForm<PermissionInformation>
+			<>
+				<div style={expirationLegendStyle}>
+					Membership expiration colors: <span style={{ color: 'red' }}>Red</span> =
+					Expired or no longer in the member database,{' '}
+					<span style={{ color: 'orange' }}>Orange</span> = Expires within 30 days,
+					Default color = Active membership.
+				</div>
+				<SimpleForm<PermissionInformation>
 				onChange={this.handleChange}
 				values={values}
 				onSubmit={this.handleSubmit}
@@ -240,7 +298,8 @@ export default class PermissionAssign extends Page<PageProps, PermissionAssignSt
 						</MemberSelectorButton>
 					</TextBox>,
 				]}
-			/>
+				/>
+			</>
 		);
 	}
 
@@ -251,6 +310,8 @@ export default class PermissionAssign extends Page<PageProps, PermissionAssignSt
 
 		const membersWithPermissions: Array<
 			{
+				active: boolean;
+				expiresSoon: boolean;
 				name: string;
 			} & api.member.permissions.PermissionInformation
 		> = [];
@@ -265,17 +326,28 @@ export default class PermissionAssign extends Page<PageProps, PermissionAssignSt
 					const memberMaybe = Maybe.fromArray(
 						this.state.availableMembers.filter(areMembersTheSame(memberID)),
 					);
+					const existingPermission = this.state.membersWithPermissions.find(
+						permission => areMembersTheSame(permission.member)(memberID),
+					);
 
 					if (Maybe.isSome(memberMaybe)) {
 						membersWithPermissions.push({
 							member: memberID,
+							active: isMemberActive(memberMaybe.value),
+							expiresSoon: memberExpiresSoon(memberMaybe.value),
+							memberGrade: memberMaybe.value.memberRank,
+							memberName: getMemberName(memberMaybe.value),
 							name: getFullMemberName(memberMaybe.value),
 							permissions: values[memberIDString],
 						});
 					} else {
 						membersWithPermissions.push({
 							member: memberID,
-							name: stringifyMemberReference(memberID),
+							active: false,
+							expiresSoon: false,
+							memberGrade: existingPermission?.memberGrade,
+							memberName: existingPermission?.memberName,
+							name: existingPermission?.name ?? stringifyMemberReference(memberID),
 							permissions: values[memberIDString],
 						});
 					}
@@ -305,6 +377,10 @@ export default class PermissionAssign extends Page<PageProps, PermissionAssignSt
 							...prev.membersWithPermissions,
 							{
 								member: toReference(member),
+								active: isMemberActive(member),
+								expiresSoon: memberExpiresSoon(member),
+								memberGrade: member.memberRank,
+								memberName: getMemberName(member),
 								name: getFullMemberName(member),
 								permissions: getDefaultMemberPermissions(this.props.account.type),
 							},
@@ -325,7 +401,14 @@ export default class PermissionAssign extends Page<PageProps, PermissionAssignSt
 
 		const result = await fetchApi.member.permissions.set(
 			{},
-			{ newRoles: this.state.membersWithPermissions.map(stripProp('name')) },
+			{
+				newRoles: this.state.membersWithPermissions.map(permission => ({
+					member: permission.member,
+					memberGrade: permission.memberGrade,
+					memberName: permission.memberName,
+					permissions: permission.permissions,
+				})),
+			},
 		);
 
 		if (Either.isRight(result)) {

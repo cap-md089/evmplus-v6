@@ -407,6 +407,7 @@ export const setPermissionsForMemberInAccount = async (
 	member: MemberReference,
 	permissions: MemberPermissions,
 	account: AccountObject,
+	memberInformation?: { memberGrade: string; memberName: string },
 ): Promise<void> => {
 	const permissionsCollection = schema.getCollection<StoredMemberPermissions>(
 		MEMBER_PERMISSIONS_TABLE,
@@ -423,6 +424,7 @@ export const setPermissionsForMemberInAccount = async (
 		})
 			.patch({
 				permissions,
+				...(memberInformation ?? {}),
 			})
 			.execute();
 	} catch (e) {
@@ -433,6 +435,7 @@ export const setPermissionsForMemberInAccount = async (
 				accountID: account.id,
 				member,
 				permissions,
+				...(memberInformation ?? {}),
 			})
 			.execute();
 	}

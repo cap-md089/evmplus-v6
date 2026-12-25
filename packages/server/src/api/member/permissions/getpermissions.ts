@@ -18,22 +18,32 @@
  */
 
 import { ServerAPIEndpoint } from 'auto-client-api';
-import { api, asyncRight, errorGenerator, SessionType, StoredMemberPermissions } from 'common-lib';
+import {
+	api,
+	asyncRight,
+	errorGenerator,
+	Permissions,
+	SessionType,
+	StoredMemberPermissions,
+} from 'common-lib';
 import { findAndBindC, generateResults, PAM } from 'server-common';
 import wrapper from '../../../lib/wrapper';
 
 export const func: ServerAPIEndpoint<api.member.permissions.GetPermissions> = PAM.RequireSessionType(
 	SessionType.REGULAR,
-)(req =>
-	asyncRight(
-		req.mysqlx.getCollection<StoredMemberPermissions>('UserPermissions'),
-		errorGenerator('Could not get member permissions'),
-	)
-		.map(
-			findAndBindC<StoredMemberPermissions>({ accountID: req.account.id }),
-		)
-		.map(generateResults)
-		.map(wrapper),
+)(
+	PAM.RequiresPermission('PermissionManagement', Permissions.PermissionManagement.FULL)(
+		req =>
+			asyncRight(
+				req.mysqlx.getCollection<StoredMemberPermissions>('UserPermissions'),
+				errorGenerator('Could not get member permissions'),
+			)
+				.map(
+					findAndBindC<StoredMemberPermissions>({ accountID: req.account.id }),
+				)
+				.map(generateResults)
+				.map(wrapper),
+	),
 );
 
 export default func;

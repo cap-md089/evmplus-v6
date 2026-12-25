@@ -121,7 +121,12 @@ export interface PAMBackend {
 	updateSession: <S extends UserSession>(session: S) => ServerEither<S>;
 	setPermissions: (
 		account: AccountObject,
-	) => (member: MemberReference) => (permissions: MemberPermissions) => ServerEither<void>;
+	) => (
+		member: MemberReference,
+	) => (
+		permissions: MemberPermissions,
+		memberInformation?: { memberGrade: string; memberName: string },
+	) => ServerEither<void>;
 	verifyCaptcha: (token: string) => ServerEither<boolean>;
 	getUserInformationForMember: <T extends MemberReference>(
 		member: T,
@@ -196,9 +201,15 @@ export const getRequestFreePAMBackend = (
 			token,
 		),
 	updateSession: session => updateSession(mysqlx, session),
-	setPermissions: account => member => permissions =>
+	setPermissions: account => member => (permissions, memberInformation) =>
 		asyncRight(
-			setPermissionsForMemberInAccount(mysqlx, member, permissions, account),
+			setPermissionsForMemberInAccount(
+				mysqlx,
+				member,
+				permissions,
+				account,
+				memberInformation,
+			),
 			errorGenerator('Could not set member permissions'),
 		),
 	verifyCaptcha: () =>

@@ -30,6 +30,8 @@ import { MemberPermissions, MemberReference } from '../../types';
 export interface PermissionInformation {
 	member: MemberReference;
 	permissions: MemberPermissions;
+	memberGrade?: string;
+	memberName?: string;
 }
 
 /**
