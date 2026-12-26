@@ -75,7 +75,9 @@ const mbrAchievements: CAPWATCHModule<NHQ.MbrAchievements> = async function* (
 				AuthByCAPID: parseInt(achv.AuthByCAPID.toString(), 10),
 				AuthDate: +convertNHQDate(achv.AuthDate.toString()),
 				AuthReason: achv.AuthReason,
-				Completed: parseInt(achv.Completed.toString(), 10),
+				Completed: /\d{1,2}\/\d{1,2}\/\d{2,4}/.test(achv.Completed.toString())
+					? +convertNHQDate(achv.Completed.toString())
+					: 0,
 				DateCreated:
 					achv.DateCreated.toString() === 'NTC'
 						? +Date.now()

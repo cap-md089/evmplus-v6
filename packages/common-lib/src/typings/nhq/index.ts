@@ -2,7 +2,7 @@
 //
 // Documentation is not provided by NHQ
 //
-// Copyright (C) 2022 Andrew Rioux
+// Copyright (C) 2022 Andrew & Glenn Rioux
 //
 // This program is free software: you can redistribute it and/or modify
 // it under the terms of the GNU Affero General Public License as
@@ -417,7 +417,7 @@ export interface OrgMeetings {
 }
 
 export interface Achievements {
-	AcvhID: string;
+	AchvID: number;
 	Achv: string;
 	FunctionalArea: string;
 }

@@ -1,5 +1,5 @@
 /**
- * Copyright (C) 2020 Andrew Rioux
+ * Copyright (C) 2020 Andrew & Glenn Rioux
  *
  * This file is part of Event Manager.
  * 
@@ -38,6 +38,7 @@ interface DownloadProps<T extends Identifiable, FilterValues extends any[]> {
 	onFilterValuesChange?: (filterValues: FilterValues) => void;
 	displayValue: (value: T) => React.ReactChild;
 	valueFilter?: (value: T) => boolean;
+	header?: React.ReactChild;
 }
 
 interface DownloadPropsSingle<T extends Identifiable, FilterValues extends any[]>
@@ -131,6 +132,7 @@ export default class DownloadDialogue<
 				onOk={this.onOk}
 				onCancel={this.onCancel}
 			>
+				{this.props.header}
 				{selector}
 			</Dialogue>
 		);

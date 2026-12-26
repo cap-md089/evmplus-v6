@@ -39,6 +39,7 @@ export interface TableNameMap {
 	Files: RawFileObject;
 	MFASetup: StoredMFASecret;
 	MFATokens: StoredMFASecret;
+	NHQ_Achievements: NHQ.Achievements;
 	NHQ_CadetAchv: NHQ.CadetAchv;
 	NHQ_CadetAchvAprs: NHQ.CadetAchvAprs;
 	NHQ_CadetActivities: NHQ.CadetActivities;
@@ -48,6 +49,7 @@ export interface TableNameMap {
 	NHQ_Commanders: NHQ.Commanders;
 	NHQ_DutyPosition: NHQ.DutyPosition;
 	NHQ_MbrAchievements: NHQ.MbrAchievements;
+	NHQ_MbrCommittee: NHQ.MbrCommittee;
 	NHQ_MbrContact: NHQ.MbrContact;
 	NHQ_Member: NHQ.NHQMember;
 	NHQ_OFlight: NHQ.OFlight;
@@ -55,6 +57,7 @@ export interface TableNameMap {
 	NHQ_Organization: NHQ.Organization;
 	NHQ_SeniorAwards: NHQ.SeniorAwards;
 	NHQ_SeniorLevel: NHQ.SeniorLevel;
+	NHQ_Training: NHQ.Training;
 	NHQ_PL_Groups: NHQ.PL.Groups;
 	NHQ_PL_Lookup: NHQ.PL.Lookup;
 	NHQ_PL_MemberPathCredit: NHQ.PL.MemberPathCredit;

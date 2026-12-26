@@ -1,5 +1,5 @@
 /**
- * Copyright (C) 2020 Andrew Rioux
+ * Copyright (C) 2020 Andrew & Glenn Rioux
  *
  * This file is part of Event Manager.
  * 
@@ -115,6 +115,10 @@ type Tree = {
 		permissions: {
 			set: api.member.permissions.SetPermissions;
 			get: api.member.permissions.GetPermissions;
+		};
+		goldstein: {
+			get: api.member.goldstein.Get;
+			getCandidates: api.member.goldstein.GetCandidates;
 		};
 		temporaryDutyPositions: {
 			get: api.member.temporarydutypositions.GetTemporaryDutyPositions;
