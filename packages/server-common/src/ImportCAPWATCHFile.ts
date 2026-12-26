@@ -22,6 +22,7 @@ import { CAPWATCHImportErrors, Either, ValidateRuleSet, Validator } from 'common
 import * as csv from 'csv-parse';
 import { AccountBackend, getRequestFreeAccountsBackend } from '.';
 import { Backends, combineBackends, getTimeBackend, TimeBackend } from './backends';
+import achievements from './capwatch-modules/achievements';
 import cadetAchv from './capwatch-modules/cadetachv';
 import cadetAchvAprs from './capwatch-modules/cadetachvaprs';
 import cadetActivities from './capwatch-modules/cadetactivities';
@@ -59,6 +60,7 @@ import { getRequestFreeTeamsBackend, TeamsBackend } from './Team';
 export { CAPWATCHImportErrors as CAPWATCHError };
 
 export const importModules = {
+	achievements,
 	cadetAchv,
 	cadetAchvAprs,
 	cadetActivities,
@@ -177,6 +179,10 @@ const modules: Array<{
 	module: CAPWATCHModule<any>;
 	file: string;
 }> = [
+	{
+		module: achievements,
+		file: 'Achievements.txt',
+	},
 	{
 		module: memberParse,
 		file: 'Member.txt',

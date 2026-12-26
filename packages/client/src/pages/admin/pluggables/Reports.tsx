@@ -36,7 +36,14 @@ import {
 import { TDocumentDefinitions, TFontDictionary } from 'pdfmake/interfaces';
 import * as React from 'react';
 import Button from '../../../components/Button';
+import DownloadDialogue from '../../../components/dialogues/DownloadDialogue';
+import { CheckInput } from '../../../components/form-inputs/Selector';
+import { TextInput } from '../../../components/forms/SimpleForm';
 import { FetchAPIProps, withFetchApi } from '../../../globals';
+import {
+	getGoldsteinWorkbookFilename,
+	populateGoldsteinWorkbook,
+} from '../../../lib/GoldsteinWorkbook';
 import { clientErrorGenerator } from '../../../lib/error';
 import Page, { PageProps } from '../../Page';
 import type { WritingOptions } from 'xlsx-js-style';
@@ -66,6 +73,14 @@ type ReportsWidgetState =
 
 interface ReportsWidgetViewState {
 	showError: boolean;
+	goldsteinOpen: boolean;
+	goldsteinCandidates: api.member.goldstein.GoldsteinCandidate[] | null;
+	goldsteinSelected: api.member.goldstein.GoldsteinCandidate | null;
+	goldsteinFilter: string;
+	goldsteinYears: number[];
+	goldsteinYear: number;
+	goldsteinError: string | null;
+	goldsteinDownloading: boolean;
 }
 
 const hasAllowedDutyPosition = hasOneDutyPosition([
@@ -112,7 +127,7 @@ const canAccessUpperLevelReports = (props: PageProps): boolean => {
 	return memberAssignedInScope || hasDutyInScope;
 };
 
-export const shouldRenderReports = (props: PageProps): boolean => {
+export const canUseLegacyReports = (props: PageProps): boolean => {
 	if (!props.member || !isRegularCAPAccountObject(props.account)) {
 		return false;
 	}
@@ -126,6 +141,12 @@ export const shouldRenderReports = (props: PageProps): boolean => {
 		hasPermission('PromotionManagement')(Permissions.PromotionManagement.FULL)(props.member)
 	);
 };
+
+export const shouldRenderReports = (props: PageProps): boolean =>
+	!!props.member &&
+	props.member.type === 'CAPNHQMember' &&
+	isRegularCAPAccountObject(props.account) &&
+	props.account.type !== AccountType.CAPREGION;
 
 export const canUseReports = (props: PageProps): boolean => {
 	if (!props.member) {
@@ -144,6 +165,14 @@ export const ReportsWidget = withFetchApi(
 		public state: ReportsWidgetState & ReportsWidgetViewState = {
 			state: 'LOADING',
 			showError: false,
+			goldsteinOpen: false,
+			goldsteinCandidates: null,
+			goldsteinSelected: null,
+			goldsteinFilter: '',
+			goldsteinYears: [new Date().getFullYear()],
+			goldsteinYear: new Date().getFullYear(),
+			goldsteinError: null,
+			goldsteinDownloading: false,
 		};
 
 		public async componentDidMount(): Promise<void> {
@@ -151,8 +180,14 @@ export const ReportsWidget = withFetchApi(
 				return;
 			}
 
+			const legacyReports = canUseLegacyReports(this.props);
 			const sharedRequests = await AsyncEither.All([
-				this.props.fetchApi.member.cpptstatus({}, {}),
+				legacyReports
+					? this.props.fetchApi.member.cpptstatus({}, {})
+					: asyncRight(
+							[] as api.member.cpptstatus.CPPTStatusItem[],
+							clientErrorGenerator('Could not initialize Goldstein workbook report'),
+					  ),
 				// Ignore; this just preemptively loads pdfmake so we can use it whenever without actually going out to get the JS
 				asyncRight(import('pdfmake'), clientErrorGenerator('Could not import pdfmake')),
 				asyncRight(import('xlsx-js-style'), clientErrorGenerator('Could not import xlsx-js-style')),
@@ -170,7 +205,7 @@ export const ReportsWidget = withFetchApi(
 
 			const [cpptStatuses] = sharedRequests.value;
 
-			if (this.props.account.type !== AccountType.CAPSQUADRON) {
+			if (this.props.account.type !== AccountType.CAPSQUADRON || !legacyReports) {
 				this.setState(prev => ({
 					...prev,
 					state: 'LOADED',
@@ -208,7 +243,9 @@ export const ReportsWidget = withFetchApi(
 
 	public render = (): React.ReactElement => {
 		const isLoaded = this.state.state === 'LOADED';
-		const canViewSqrReports = this.props.account.type === AccountType.CAPSQUADRON;
+		const canViewLegacyReports = canUseLegacyReports(this.props);
+		const canViewSqrReports =
+			canViewLegacyReports && this.props.account.type === AccountType.CAPSQUADRON;
 
 		return (
 			<div className="widget">
@@ -294,26 +331,223 @@ export const ReportsWidget = withFetchApi(
 									</div>
 								</>
 							)}
+							{canViewLegacyReports && (
+								<div>
+									{isLoaded ? (
+										<>
+											RPT 60-3 CPPT Status &nbsp;
+											<Button
+												buttonType="none"
+												onClick={this.createrpt603Spreadsheet}
+											>
+												xlsx
+											</Button>
+										</>
+									) : (
+										this.renderCompactLoader()
+									)}
+									<br />
+								</div>
+							)}
 							<div>
 								{isLoaded ? (
 									<>
-										RPT 60-3 CPPT Status &nbsp;
+										RPT 1069 &nbsp;
 										<Button
 											buttonType="none"
-											onClick={this.createrpt603Spreadsheet}
+											disabled={this.state.goldsteinDownloading}
+											onClick={this.openGoldsteinReport}
 										>
 											xlsx
 										</Button>
+										{this.state.goldsteinDownloading ? ' Generating...' : ''}
+										{this.state.goldsteinError ? (
+											<>
+												<br />
+												<span style={{ color: 'red' }}>
+													{this.state.goldsteinError}
+												</span>
+											</>
+										) : null}
 									</>
 								) : (
 									this.renderCompactLoader()
 								)}
 								<br />
 							</div>
+							{this.renderGoldsteinSelector()}
 						</>
 					)}
 				</div>
 			</div>
+		);
+	};
+
+	private openGoldsteinReport = async (): Promise<void> => {
+		if (this.props.member.type !== 'CAPNHQMember') {
+			this.setState({
+				goldsteinError: 'This report is available only for CAPWATCH members',
+			});
+			return;
+		}
+
+		this.setState({
+			goldsteinError: null,
+		});
+
+		const candidates = await this.props.fetchApi.member.goldstein.getCandidates({}, {});
+		if (Either.isLeft(candidates)) {
+			this.setState({
+				goldsteinError: candidates.value.message,
+			});
+			return;
+		}
+
+		this.setState({
+			goldsteinCandidates: candidates.value.members,
+			goldsteinYears: candidates.value.years,
+			goldsteinYear: candidates.value.years.includes(new Date().getFullYear())
+				? new Date().getFullYear()
+				: candidates.value.years[0],
+			goldsteinOpen: true,
+			goldsteinSelected:
+				candidates.value.members.length === 1 ? candidates.value.members[0] : null,
+		});
+	};
+
+	private downloadGoldsteinReport = async (capid: number): Promise<void> => {
+		this.setState({
+			goldsteinDownloading: true,
+			goldsteinError: null,
+		});
+
+		try {
+			const report = await this.props.fetchApi.member.goldstein.get(
+				{
+					capid: capid.toString(),
+					year: this.state.goldsteinYear.toString(),
+				},
+				{},
+			);
+			if (Either.isLeft(report)) {
+				throw new Error(report.value.message);
+			}
+
+			const template = await fetch(
+				`${process.env.PUBLIC_URL}/Goldstein_2026_Workbook.xlsx`,
+			);
+			if (!template.ok) {
+				throw new Error('Could not load the Goldstein workbook template');
+			}
+
+			const workbook = populateGoldsteinWorkbook(
+				await template.arrayBuffer(),
+				report.value,
+			);
+			const download = document.createElement('a');
+			const url = URL.createObjectURL(
+				new Blob([workbook], {
+					type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+				}),
+			);
+			download.href = url;
+			download.download = getGoldsteinWorkbookFilename(
+				report.value.member,
+				report.value.year,
+			);
+			download.click();
+			URL.revokeObjectURL(url);
+		} catch (error) {
+			this.setState({
+				goldsteinError: error instanceof Error ? error.message : 'Could not create workbook',
+			});
+		} finally {
+			this.setState({
+				goldsteinDownloading: false,
+				goldsteinOpen: false,
+			});
+		}
+	};
+
+	private renderGoldsteinSelector = (): React.ReactElement | null => {
+		if (!this.state.goldsteinCandidates) {
+			return null;
+		}
+
+		return (
+			<DownloadDialogue<api.member.goldstein.GoldsteinCandidate, [string]>
+				open={this.state.goldsteinOpen}
+				multiple={false}
+				overflow={400}
+				title="Select a member for RPT 1069"
+				showIDField={false}
+				header={
+					<label>
+						Report year:{' '}
+						<select
+							value={this.state.goldsteinYear}
+							onChange={event =>
+								this.setState({
+									goldsteinYear: parseInt(event.currentTarget.value, 10),
+								})
+							}
+						>
+							{this.state.goldsteinYears.map(year => (
+								<option key={year} value={year}>
+									{year}
+								</option>
+							))}
+						</select>
+					</label>
+				}
+				displayValue={member =>
+					`${member.memberRank} ${member.nameLast}, ${member.nameFirst} - ${member.unit} ${
+						member.organization
+					}`
+				}
+				valuePromise={this.state.goldsteinCandidates}
+				filters={
+					[
+						{
+							check: (member, input) =>
+								`${member.nameLast} ${member.nameFirst} ${member.unit} ${
+									member.organization
+								}`
+									.toLowerCase()
+									.includes(input.toLowerCase()),
+							displayText: 'Member or unit',
+							filterInput: TextInput,
+						} as CheckInput<api.member.goldstein.GoldsteinCandidate, string>,
+					] as const
+				}
+				filterValues={[this.state.goldsteinFilter]}
+				onFilterValuesChange={([filter]) =>
+					this.setState({
+						goldsteinFilter: filter,
+					})
+				}
+				selectedValue={this.state.goldsteinSelected}
+				onValueClick={member =>
+					this.setState({
+						goldsteinSelected: member,
+					})
+				}
+				onValueSelect={member => {
+					if (member) {
+						void this.downloadGoldsteinReport(member.id);
+					} else {
+						this.setState({
+							goldsteinOpen: false,
+						});
+					}
+				}}
+				onCancel={() =>
+					this.setState({
+						goldsteinOpen: false,
+						goldsteinSelected: null,
+					})
+				}
+			/>
 		);
 	};
 

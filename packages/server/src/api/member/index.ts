@@ -1,5 +1,5 @@
 /**
- * Copyright (C) 2020 Andrew Rioux
+ * Copyright (C) 2020 Andrew & Glenn Rioux
  *
  * This file is part of Event Manager.
  *
@@ -34,6 +34,7 @@ import flightbasic from './flights/flightbasic';
 import flightmembers from './flights/flightmembers';
 import getmember from './getmemberbyid';
 import getmembers from './getmembers';
+import goldstein, { candidatesEndpoint as goldsteinCandidates } from './goldstein';
 import membersearch from './membersearch';
 import passwordreset from './passwordreset';
 import getpermissions from './permissions/getpermissions';
@@ -84,6 +85,8 @@ addAPI(Validator, adder, finishmfasetup);
 addAPI(Validator, adder, finishmfa);
 addAPI(Validator, adder, setscanaddsession);
 addAPI(Validator, adder, membersearch);
+addAPI(Validator, adder, goldsteinCandidates);
+addAPI(Validator, adder, goldstein);
 addAPI(Validator, adder, getmembers);
 addAPI(Validator, adder, getmember);
 
