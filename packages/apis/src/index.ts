@@ -119,6 +119,7 @@ type Tree = {
 		goldstein: {
 			get: api.member.goldstein.Get;
 			getCandidates: api.member.goldstein.GetCandidates;
+			auditDownload: api.member.goldstein.AuditDownload;
 		};
 		temporaryDutyPositions: {
 			get: api.member.temporarydutypositions.GetTemporaryDutyPositions;

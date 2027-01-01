@@ -3855,7 +3855,24 @@ export type FileAuditEvents = AuditableEvents<FromDatabase<EditableFileObjectPro
 export type ProspectiveMemberAudits = AuditableEvents<FromDatabase<NewCAPProspectiveMember>>;
 export type PermissionsAudits = AuditableEvents<FromDatabase<MemberPermissions>>;
 
-export type AllAudits = AuditableEvents<AuditableObjects & DatabaseIdentifiable>;
+export interface GoldsteinDocumentAudit {
+	target: 'GoldsteinDocument';
+	actor: MemberReference;
+	actorName: string;
+	actorRank: string;
+	accountID: string;
+	documentName: string;
+	reportCAPID: number;
+	reportYear: number;
+	documentType: 'workbook' | 'certification';
+	targetID: string;
+	timestamp: number;
+	type: AuditableEventType.ADD;
+}
+
+export type AllAudits =
+	| AuditableEvents<AuditableObjects & DatabaseIdentifiable>
+	| GoldsteinDocumentAudit;
 
 export interface CadetPromotionRequirements {
 	/**
