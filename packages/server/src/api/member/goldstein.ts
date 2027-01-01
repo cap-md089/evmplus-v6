@@ -24,6 +24,8 @@ import {
 	AsyncEither,
 	asyncRight,
 	AttendanceStatus,
+	AuditableEventType,
+	destroy,
 	errorGenerator,
 	getORGIDsFromRegularCAPAccount,
 	hasPermission,
@@ -31,7 +33,9 @@ import {
 	isRioux,
 	NHQ,
 	Permissions,
+	GoldsteinDocumentAudit,
 	SessionType,
+	toReference,
 	User,
 } from 'common-lib';
 import {
@@ -50,6 +54,11 @@ import {
 } from 'server-common';
 import { Endpoint } from '../..';
 import wrapper from '../../lib/wrapper';
+import {
+	getAirSortiePoints,
+	getRecordDate,
+	isQualifyingEmergencyServicesTask,
+} from './goldsteinRules';
 
 const commandDuties = [
 	'Commander',
@@ -69,7 +78,19 @@ interface RawMember {
 	Wing: string;
 	Unit: string;
 	Expiration: string;
+	Joined: string;
+	OrgJoined: string;
 	orgName: string;
+}
+
+interface MemberAddress {
+	priority: string;
+	type: string;
+	street: string;
+	unit: string;
+	city: string;
+	state: string;
+	zip: string;
 }
 
 interface MeetingRow {
@@ -79,31 +100,53 @@ interface MeetingRow {
 	date: Date | null;
 }
 
+interface AirSortieRow {
+	pilotCAPID: number;
+	missionSymbol: string;
+	sortieDate: Date | null;
+	tailNumber: string;
+	missionAndSortieNumber: string;
+	depart: string;
+	arrive: string;
+	hours: number;
+	sortieType: string;
+	objective: string;
+	sourceFile: string;
+	sourceSheet: string;
+	sourceRow: number;
+}
+
+interface QualifyingTaskRow {
+	memberTaskCreditID: number;
+	taskID: number;
+	completed: Date | null;
+	taskName: string;
+	description: string;
+	comments: string;
+}
+
 const getReportStart = (year: number): number => Date.UTC(year, 0, 1);
 const getReportEnd = (year: number): number => Date.UTC(year + 1, 0, 1);
 
-export const getRecordDate = (value: unknown): Date | null => {
-	if (value instanceof Date) {
-		return isNaN(value.getTime()) ? null : value;
-	}
+const cleanFilenamePart = (value: string): string =>
+	value
+		.trim()
+		.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '-')
+		.replace(/\s+/g, '-')
+		.replace(/-+/g, '-')
+		.replace(/^-|-$/g, '');
 
-	if (typeof value === 'number') {
-		const milliseconds =
-			value > 100000000000
-				? value
-				: value > 10000
-				? (value - 25569) * 24 * 60 * 60 * 1000
-				: NaN;
-		const numericDate = new Date(milliseconds);
-		return isNaN(numericDate.getTime()) ? null : numericDate;
-	}
-
-	if (typeof value !== 'string' || value.trim() === '' || value === '0001-01-01') {
-		return null;
-	}
-
-	const parsedDate = /^\d{10,}$/.test(value) ? new Date(parseInt(value, 10)) : new Date(value);
-	return isNaN(parsedDate.getTime()) ? null : parsedDate;
+const expectedDocumentFilename = (
+	member: RawMember,
+	year: number,
+	documentType: 'workbook' | 'certification',
+): string => {
+	const lastName = cleanFilenamePart(member.NameLast);
+	const firstName = cleanFilenamePart(member.NameFirst);
+	const capid = member.CAPID.toString().padStart(6, '0');
+	return documentType === 'certification'
+		? `${lastName}-${firstName}-${year}-Certification-${capid}.docx`
+		: `${lastName}-${firstName}-${year}-Workbook-${capid}.xlsx`;
 };
 
 const isReportDate = (value: unknown, reportYear: number): boolean => {
@@ -167,6 +210,8 @@ SELECT
 	M.doc ->> '$.Wing',
 	M.doc ->> '$.Unit',
 	M.doc ->> '$.Expiration',
+	M.doc ->> '$.Joined',
+	M.doc ->> '$.OrgJoined',
 	O.doc ->> '$.Name'
 FROM ${schemaName}.NHQ_Member M
 INNER JOIN ${schemaName}.NHQ_Organization O ON O.ORGID = M.ORGID
@@ -188,7 +233,9 @@ const memberRowMapper = (row: unknown[]): RawMember => ({
 	Wing: stringValue(row[7]),
 	Unit: stringValue(row[8]),
 	Expiration: stringValue(row[9]),
-	orgName: stringValue(row[10]),
+	Joined: stringValue(row[10]),
+	OrgJoined: stringValue(row[11]),
+	orgName: stringValue(row[12]),
 });
 
 const loadMembers = (
@@ -289,6 +336,177 @@ const loadAllCAPWATCHRows = <T>(
 		errorGenerator(`Could not get ${collectionName} data for the Goldstein workbook`),
 	);
 
+const tableExists = (
+	backend: RawMySQLBackend,
+	tableName: string,
+): ServerEither<boolean> =>
+	asyncRight(
+		backend
+			.getSession()
+			.sql(
+				`SELECT 1
+				FROM INFORMATION_SCHEMA.TABLES
+				WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+				LIMIT 1`,
+			)
+			.bind([backend.getSchema().getName(), tableName])
+			.execute(),
+		errorGenerator(`Could not check the ${tableName} table for the Goldstein workbook`),
+	).map(result => result.fetchOne() !== null);
+
+const isMissingTableError = (error: unknown): boolean =>
+	(error as { info?: { code?: number } })?.info?.code === 1146;
+
+const loadAirSorties = (
+	backend: RawMySQLBackend,
+	capid: number,
+): ServerEither<AirSortieRow[]> =>
+	asyncRight(
+		(async (): Promise<unknown[][]> => {
+			try {
+				const result = await backend
+					.getSession()
+					.sql(
+						`SELECT pilotCAPID, missionSymbol, sortieDate, tailNumber,
+							missionAndSortieNumber, depart, arrive, hours, sortieType,
+							objective, sourceFile, sourceSheet, sourceRow
+						FROM ${backend.getSchema().getName()}.GoldsteinAirSorties
+						WHERE pilotCAPID = ?
+						ORDER BY sortieDate`,
+					)
+					.bind([capid])
+					.execute();
+				return result.fetchAll() as unknown[][];
+			} catch (error) {
+				if (isMissingTableError(error)) {
+					return [];
+				}
+				throw error;
+			}
+		})(),
+		errorGenerator('Could not get imported air sorties for the Goldstein workbook'),
+	).map(rows =>
+		rows.map(
+			(row: unknown[]): AirSortieRow => ({
+				pilotCAPID: parseInt(stringValue(row[0]) || '0', 10),
+				missionSymbol: stringValue(row[1]),
+				sortieDate: getRecordDate(row[2]),
+				tailNumber: stringValue(row[3]),
+				missionAndSortieNumber: stringValue(row[4]),
+				depart: stringValue(row[5]),
+				arrive: stringValue(row[6]),
+				hours: parseFloat(stringValue(row[7]) || '0'),
+				sortieType: stringValue(row[8]),
+				objective: stringValue(row[9]),
+				sourceFile: stringValue(row[10]),
+				sourceSheet: stringValue(row[11]),
+				sourceRow: parseInt(stringValue(row[12]) || '0', 10),
+			}),
+		),
+	);
+
+const loadQualifyingTasks = (
+	backend: RawMySQLBackend,
+	capid: number,
+): ServerEither<QualifyingTaskRow[]> =>
+	AsyncEither.All([
+		tableExists(backend, 'NHQ_PL_MemberTaskCredit'),
+		tableExists(backend, 'NHQ_PL_Tasks'),
+	]).flatMap(([memberTasksExist, tasksExist]) =>
+		memberTasksExist && tasksExist
+			? asyncRight(
+					backend
+						.getSession()
+						.sql(
+							`SELECT
+								MTC.doc ->> '$.MemberTaskCreditID',
+								MTC.doc ->> '$.TaskID',
+								MTC.doc ->> '$.Completed',
+								T.doc ->> '$.TaskName',
+								T.doc ->> '$.Description',
+								MTC.doc ->> '$.Comments'
+							FROM ${backend.getSchema().getName()}.NHQ_PL_MemberTaskCredit MTC
+							INNER JOIN ${backend.getSchema().getName()}.NHQ_PL_Tasks T
+								ON T.doc ->> '$.TaskID' = MTC.doc ->> '$.TaskID'
+							WHERE MTC.doc ->> '$.CAPID' = ?
+							ORDER BY MTC.doc ->> '$.Completed'`,
+						)
+						.bind([capid])
+						.execute(),
+					errorGenerator(
+						'Could not get CAPWATCH task events for the Goldstein workbook',
+					),
+			  ).map(result =>
+					result.fetchAll().map(
+						(row: unknown[]): QualifyingTaskRow => ({
+							memberTaskCreditID: parseInt(stringValue(row[0]) || '0', 10),
+							taskID: parseInt(stringValue(row[1]) || '0', 10),
+							completed: getRecordDate(row[2]),
+							taskName: stringValue(row[3]),
+							description: stringValue(row[4]),
+							comments: stringValue(row[5]),
+						}),
+					),
+			  )
+			: asyncRight(
+					[],
+					errorGenerator(
+						'Could not initialize CAPWATCH task data for the Goldstein workbook',
+					),
+			  ),
+	);
+
+const loadMemberAddress = (
+	backend: RawMySQLBackend,
+	capid: number,
+): ServerEither<MemberAddress | null> =>
+	tableExists(backend, 'NHQ_MbrAddresses').flatMap(exists =>
+		exists
+			? asyncRight(
+					backend
+						.getSession()
+						.sql(
+							`SELECT
+								doc ->> '$.Priority',
+								doc ->> '$.Type',
+								doc ->> '$.Addr1',
+								doc ->> '$.Addr2',
+								doc ->> '$.City',
+								doc ->> '$.State',
+								doc ->> '$.Zip'
+							FROM ${backend.getSchema().getName()}.NHQ_MbrAddresses
+							WHERE doc ->> '$.CAPID' = ?
+							ORDER BY
+								CASE WHEN UPPER(doc ->> '$.Priority') = 'PRIMARY' THEN 0 ELSE 1 END,
+								doc ->> '$.DateMod' DESC`,
+						)
+						.bind([capid])
+						.execute(),
+					errorGenerator(
+						'Could not get member address for the Goldstein certification',
+					),
+			  ).map(result => {
+					const row = result.fetchOne() as unknown[] | null;
+					return row
+						? {
+								priority: stringValue(row[0]),
+								type: stringValue(row[1]),
+								street: stringValue(row[2]),
+								unit: stringValue(row[3]),
+								city: stringValue(row[4]),
+								state: stringValue(row[5]),
+								zip: stringValue(row[6]),
+						  }
+						: null;
+			  })
+			: asyncRight(
+					null,
+					errorGenerator(
+						'Could not initialize member address data for the Goldstein certification',
+					),
+			  ),
+	);
+
 const classifyStaffPosition = (
 	position: NHQ.DutyPosition,
 	organization: NHQ.Organization | undefined,
@@ -350,31 +568,38 @@ const buildReport = (
 		loadMemberCAPWATCHRows<NHQ.DutyPosition>(backend, 'NHQ_DutyPosition', capid),
 		loadMemberCAPWATCHRows<NHQ.MbrCommittee>(backend, 'NHQ_MbrCommittee', capid),
 		loadAllCAPWATCHRows<NHQ.Organization>(backend, 'NHQ_Organization'),
-		asyncRight(
-			backend
-				.getSession()
-				.sql(
-					`SELECT A.accountID, A.eventID, E.doc ->> '$.name', E.doc ->> '$.meetDateTime'
-					FROM ${backend.getSchema().getName()}.Attendance A
-					INNER JOIN ${backend.getSchema().getName()}.Events E
-						ON E.id = A.eventID AND E.accountID = A.accountID
-					WHERE A.capID = ?
-					AND A.doc ->> '$.status' = ?
-					ORDER BY E.doc ->> '$.meetDateTime'`,
-				)
-				.bind([capid, AttendanceStatus.COMMITTEDATTENDED])
-				.execute(),
-			errorGenerator('Could not get EventManager attendance for the Goldstein workbook'),
-		).map(result =>
-			result.fetchAll().map(
-				(row: unknown[]): MeetingRow => ({
-					accountID: stringValue(row[0]),
-					eventID: parseInt(stringValue(row[1]) || '0', 10),
-					name: stringValue(row[2]) || 'CAP meeting',
-					date: getRecordDate(row[3]),
-				}),
+		loadAirSorties(backend, capid),
+		loadQualifyingTasks(backend, capid),
+		AsyncEither.All([
+			loadMemberAddress(backend, capid),
+			asyncRight(
+				backend
+					.getSession()
+					.sql(
+						`SELECT A.accountID, A.eventID, E.doc ->> '$.name', E.doc ->> '$.meetDateTime'
+						FROM ${backend.getSchema().getName()}.Attendance A
+						INNER JOIN ${backend.getSchema().getName()}.Events E
+							ON E.id = A.eventID AND E.accountID = A.accountID
+						WHERE A.capID = ?
+						AND A.doc ->> '$.status' = ?
+						ORDER BY E.doc ->> '$.meetDateTime'`,
+					)
+					.bind([capid, AttendanceStatus.COMMITTEDATTENDED])
+					.execute(),
+				errorGenerator(
+					'Could not get EventManager attendance for the Goldstein workbook',
+				),
+			).map(result =>
+				result.fetchAll().map(
+					(row: unknown[]): MeetingRow => ({
+						accountID: stringValue(row[0]),
+						eventID: parseInt(stringValue(row[1]) || '0', 10),
+						name: stringValue(row[2]) || 'CAP meeting',
+						date: getRecordDate(row[3]),
+					}),
+				),
 			),
-		),
+		]),
 	]).map(
 		([
 			training,
@@ -384,8 +609,12 @@ const buildReport = (
 			dutyPositions,
 			committees,
 			organizations,
-			meetingRows,
+			airSorties,
+			taskRows,
+			[memberAddress, meetingRows],
 		]): api.member.goldstein.GoldsteinReport => {
+			const marylandWingJoinDate =
+				getRecordDate(member.OrgJoined) ?? getRecordDate(member.Joined);
 			const professionalDevelopment = [
 				...training
 					.filter(item => isReportDate(item.Completed, reportYear))
@@ -473,6 +702,61 @@ const buildReport = (
 					note: `EventManager attendance (${item.accountID}, event ${item.eventID})`,
 				}));
 
+			const emergencyServices = [
+				...airSorties
+					.filter(
+						(item): item is typeof item & { sortieDate: Date } =>
+							isReportDate(item.sortieDate, reportYear),
+					)
+					.map(item => {
+						const points = getAirSortiePoints(item.hours, item.missionSymbol);
+						const route = [item.depart, item.arrive].filter(Boolean).join(' to ');
+						return {
+							date: formatDate(item.sortieDate),
+							description: [
+								item.sortieType || 'CAP air sortie',
+								item.missionAndSortieNumber,
+								route,
+							]
+								.filter(Boolean)
+								.join(' - '),
+							points,
+							note: [
+								`${item.hours.toFixed(2)} flight hour${item.hours === 1 ? '' : 's'}`,
+								item.missionSymbol
+									? `mission symbol ${item.missionSymbol}`
+									: '',
+								item.tailNumber ? `aircraft ${item.tailNumber}` : '',
+								`imported from ${item.sourceFile} (${item.sourceSheet}, row ${item.sourceRow})`,
+								item.objective,
+							]
+								.filter(Boolean)
+								.join('; '),
+						};
+					}),
+				...taskRows
+					.filter(
+						(item): item is typeof item & { completed: Date } =>
+							isReportDate(item.completed, reportYear) &&
+							isQualifyingEmergencyServicesTask(
+								item.taskName,
+								item.description,
+							),
+					)
+					.map(item => ({
+						date: formatDate(item.completed),
+						description: item.taskName,
+						points: 5,
+						note: [
+							`CAPWATCH task ${item.taskID}; completion ${item.memberTaskCreditID}`,
+							item.description,
+							item.comments,
+						]
+							.filter(Boolean)
+							.join('; '),
+					})),
+			].sort((a, b) => a.date.localeCompare(b.date));
+
 			return {
 				year: reportYear,
 				member: {
@@ -484,14 +768,21 @@ const buildReport = (
 					memberRank: member.Rank,
 					unit: `${member.Wing}-${member.Unit}`,
 					organization: member.orgName,
+					dateJoinedMarylandWing: marylandWingJoinDate
+						? formatDate(marylandWingJoinDate)
+						: null,
+					address: memberAddress,
 				},
+				emergencyServices,
 				professionalDevelopment,
 				staffPosition,
 				committee,
 				meetings,
 				notes: {
 					emergencyServices:
-						'Not populated by this report. Emergency Services was explicitly excluded.',
+						emergencyServices.length === 0
+							? 'No imported air sorties or qualifying CAPWATCH ES specialty tasks were found for this year.'
+							: '',
 					publicAffairs:
 						'No reliable CAPWATCH or EventManager source is available; enter qualifying items manually.',
 					longDurationTraining:
@@ -579,5 +870,93 @@ export const report: Endpoint<
 	});
 
 export const candidatesEndpoint = withBackends(candidates, commonBackend);
+
+const auditDownload: Endpoint<
+	Backends<[RawMySQLBackend, AccountBackend]>,
+	api.member.goldstein.AuditDownload
+> = backend =>
+	PAM.RequireSessionType(SessionType.REGULAR)(req => {
+			const reportCAPID = req.body.reportCAPID;
+			const reportYear = req.body.reportYear;
+			const documentType = req.body.documentType;
+			if (
+				req.member.type !== 'CAPNHQMember' ||
+				typeof req.body.documentName !== 'string' ||
+				!req.body.documentName.trim() ||
+				!Number.isInteger(reportCAPID) ||
+				reportCAPID <= 0 ||
+				!Number.isInteger(reportYear) ||
+				reportYear < 1900 ||
+				reportYear > new Date().getFullYear() ||
+				(documentType !== 'workbook' && documentType !== 'certification')
+			) {
+				return asyncLeft({
+					type: 'OTHER',
+					code: 400,
+					message: 'A valid CAP member and document name are required',
+				});
+			}
+
+			const selfRequest = req.member.id === reportCAPID;
+			return getScope(backend, req).flatMap(({ orgids, canSelect }) =>
+				loadMembers(backend, orgids, reportCAPID).flatMap(members => {
+					const member = members[0];
+					if (!member || (!selfRequest && (!canSelect || !orgids.includes(member.ORGID)))) {
+						return asyncLeft({
+							type: 'OTHER',
+							code: 403,
+							message: 'You do not have permission to audit this report download',
+						});
+					}
+
+					const documentName = req.body.documentName.trim();
+					if (
+						documentName !==
+						expectedDocumentFilename(member, reportYear, documentType)
+					) {
+						return asyncLeft({
+							type: 'OTHER',
+							code: 400,
+							message: 'The document name does not match the requested report',
+						});
+					}
+
+					const audit: GoldsteinDocumentAudit = {
+						target: 'GoldsteinDocument',
+						actor: toReference(req.member),
+						actorName: [
+							req.member.nameFirst,
+							req.member.nameMiddle,
+							req.member.nameLast,
+							req.member.nameSuffix,
+						]
+							.filter(Boolean)
+							.join(' '),
+						actorRank: req.member.memberRank,
+						accountID: req.account.id,
+						documentName,
+						reportCAPID,
+						reportYear,
+						documentType,
+						targetID: `${reportCAPID}:${reportYear}:${documentType}`,
+						timestamp: Date.now(),
+						type: AuditableEventType.ADD,
+					};
+
+					return asyncRight(
+						backend
+							.getSchema()
+							.getCollection<GoldsteinDocumentAudit>('Audits')
+							.add(audit)
+							.execute(),
+						errorGenerator('Could not audit the Goldstein document download'),
+					)
+						.map(destroy)
+						.map(wrapper);
+				}),
+			);
+	});
+
+export const auditDownloadEndpoint = withBackends(auditDownload, commonBackend);
 
 export default withBackends(report, commonBackend);

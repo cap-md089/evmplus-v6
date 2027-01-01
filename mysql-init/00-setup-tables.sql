@@ -374,6 +374,40 @@ SET @saved_cs_client     = @@character_set_client;
 SET character_set_client = @saved_cs_client;
 
 --
+-- Table structure for table `GoldsteinAirSorties`
+--
+
+DROP TABLE IF EXISTS `GoldsteinAirSorties`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `GoldsteinAirSorties` (
+ `importID` char(64) NOT NULL,
+ `pilotCAPID` int NOT NULL,
+ `pilotName` varchar(255) NOT NULL,
+ `missionDate` date DEFAULT NULL,
+ `missionSymbol` varchar(16) NOT NULL DEFAULT '',
+ `sortieDate` datetime NOT NULL,
+ `tailNumber` varchar(32) NOT NULL DEFAULT '',
+ `aircraftType` varchar(64) NOT NULL DEFAULT '',
+ `missionAndSortieNumber` varchar(128) NOT NULL DEFAULT '',
+ `depart` varchar(64) NOT NULL DEFAULT '',
+ `arrive` varchar(64) NOT NULL DEFAULT '',
+ `missionArea` varchar(255) NOT NULL DEFAULT '',
+ `hours` decimal(8,2) NOT NULL,
+ `sortieType` varchar(64) NOT NULL DEFAULT '',
+ `flightReleaseOfficer` varchar(255) NOT NULL DEFAULT '',
+ `objective` text,
+ `sourceFile` varchar(255) NOT NULL,
+ `sourceSheet` varchar(255) NOT NULL,
+ `sourceRow` int NOT NULL,
+ `importedAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ PRIMARY KEY (`importID`),
+ KEY `pilotCAPID_sortieDate` (`pilotCAPID`,`sortieDate`),
+ KEY `missionAndSortieNumber` (`missionAndSortieNumber`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
 -- Table structure for table `NHQ_CadetAchv`
 --
 

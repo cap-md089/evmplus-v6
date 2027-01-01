@@ -36,6 +36,10 @@ export interface GoldsteinReportItem {
 	note: string;
 }
 
+export interface GoldsteinEmergencyServicesItem extends GoldsteinReportItem {
+	points: number;
+}
+
 export interface GoldsteinStaffItem {
 	date: string;
 	position: string;
@@ -59,8 +63,17 @@ export interface GoldsteinReport {
 		memberRank: string;
 		unit: string;
 		organization: string;
+		dateJoinedMarylandWing: string | null;
+		address: {
+			street: string;
+			unit: string;
+			city: string;
+			state: string;
+			zip: string;
+		} | null;
 	};
 	professionalDevelopment: GoldsteinReportItem[];
+	emergencyServices: GoldsteinEmergencyServicesItem[];
 	staffPosition: GoldsteinStaffItem | null;
 	committee: GoldsteinStaffItem | null;
 	meetings: GoldsteinReportItem[];
@@ -103,4 +116,26 @@ export interface Get {
 	needsToken: false;
 
 	useValidator: false;
+}
+
+export interface AuditDownload {
+	(
+		params: {},
+		body: {
+			documentName: string;
+			reportCAPID: number;
+			reportYear: number;
+			documentType: 'workbook' | 'certification';
+		},
+	): APIEither<void>;
+
+	url: '/api/member/goldstein/audit';
+
+	method: 'post';
+
+	requiresMember: 'required';
+
+	needsToken: false;
+
+	useValidator: true;
 }

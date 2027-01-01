@@ -39,6 +39,7 @@ interface DownloadProps<T extends Identifiable, FilterValues extends any[]> {
 	displayValue: (value: T) => React.ReactChild;
 	valueFilter?: (value: T) => boolean;
 	header?: React.ReactChild;
+	disableOk?: boolean;
 }
 
 interface DownloadPropsSingle<T extends Identifiable, FilterValues extends any[]>
@@ -116,7 +117,11 @@ export default class DownloadDialogue<
 				<Selector<T, FilterValues>
 					{...selectorProps}
 					multiple={false}
-					value={this.props.selectedValue || this.state.selectedValues[0]}
+					value={
+						typeof this.props.selectedValue === 'undefined'
+							? this.state.selectedValues[0]
+							: this.props.selectedValue ?? undefined
+					}
 					onChange={this.onSingleChange}
 				/>
 			);
@@ -127,6 +132,7 @@ export default class DownloadDialogue<
 				open={this.props.open && this.state.values !== null}
 				displayButtons={DialogueButtons.OK_CANCEL}
 				labels={['Select', 'Cancel']}
+				disableOk={!!this.props.disableOk}
 				title={this.props.title}
 				onClose={() => void 0}
 				onOk={this.onOk}

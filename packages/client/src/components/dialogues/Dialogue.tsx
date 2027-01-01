@@ -164,9 +164,7 @@ export default class Dialogue extends React.Component<DialogueProps, DialogueSta
 									float: 'right',
 									marginLeft: 10,
 								}}
-								className={`primaryButton${
-									!!this.props.disableOk ? ' disabled' : ''
-								}`}
+								className="primaryButton"
 								id="cancel"
 								onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
 									e.preventDefault();
@@ -175,7 +173,6 @@ export default class Dialogue extends React.Component<DialogueProps, DialogueSta
 										this.props.onCancel();
 									}
 								}}
-								disabled={!!this.props.disableOk}
 							>
 								{this.props.labels ? this.props.labels[1] : 'Cancel'}
 							</button>
@@ -183,7 +180,9 @@ export default class Dialogue extends React.Component<DialogueProps, DialogueSta
 								style={{
 									float: 'right',
 								}}
-								className="primaryButton"
+								className={`primaryButton${
+									!!this.props.disableOk ? ' disabled' : ''
+								}`}
 								onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
 									e.preventDefault();
 									this.props.onClose();
@@ -191,6 +190,7 @@ export default class Dialogue extends React.Component<DialogueProps, DialogueSta
 										this.props.onOk();
 									}
 								}}
+								disabled={!!this.props.disableOk}
 							>
 								{this.props.labels ? this.props.labels[0] : 'OK'}
 							</button>

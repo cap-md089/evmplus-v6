@@ -34,7 +34,10 @@ import flightbasic from './flights/flightbasic';
 import flightmembers from './flights/flightmembers';
 import getmember from './getmemberbyid';
 import getmembers from './getmembers';
-import goldstein, { candidatesEndpoint as goldsteinCandidates } from './goldstein';
+import goldstein, {
+	auditDownloadEndpoint as goldsteinAuditDownload,
+	candidatesEndpoint as goldsteinCandidates,
+} from './goldstein';
 import membersearch from './membersearch';
 import passwordreset from './passwordreset';
 import getpermissions from './permissions/getpermissions';
@@ -87,6 +90,7 @@ addAPI(Validator, adder, setscanaddsession);
 addAPI(Validator, adder, membersearch);
 addAPI(Validator, adder, goldsteinCandidates);
 addAPI(Validator, adder, goldstein);
+addAPI(Validator, adder, goldsteinAuditDownload);
 addAPI(Validator, adder, getmembers);
 addAPI(Validator, adder, getmember);
 

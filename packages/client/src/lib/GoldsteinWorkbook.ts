@@ -67,6 +67,11 @@ const rowNumber = (address: string): number =>
 
 const columnName = (address: string): string => /^[A-Z]+/.exec(address)?.[0] ?? '';
 
+const columnNumber = (column: string): number =>
+	column
+		.split('')
+		.reduce((total, character) => total * 26 + character.charCodeAt(0) - 64, 0);
+
 const findElement = <T extends Element>(
 	parent: Element | Document,
 	tag: string,
@@ -165,7 +170,7 @@ const clearRows = (
 	document: Document,
 	columns: string[],
 	startRow = 8,
-	maxRow = 200,
+	maxRow = 1000,
 ): void => {
 	Array.from(document.getElementsByTagName('c')).forEach(cell => {
 		const address = cell.getAttribute('r') ?? '';
@@ -178,6 +183,53 @@ const clearRows = (
 			clearCell(cell);
 		}
 	});
+};
+
+const setColumnWidthInPixels = (
+	document: Document,
+	column: string,
+	pixels: number,
+): void => {
+	const worksheet = document.getElementsByTagName('worksheet')[0];
+	const sheetData = document.getElementsByTagName('sheetData')[0];
+	if (!worksheet || !sheetData) {
+		throw new Error('Cannot set column width on an invalid worksheet');
+	}
+
+	let columns: Element | undefined = findElement<Element>(
+		document,
+		'cols',
+		() => true,
+	);
+	if (!columns) {
+		columns = document.createElementNS(SPREADSHEET_NAMESPACE, 'cols');
+		worksheet.insertBefore(columns, sheetData);
+	}
+
+	const targetColumn = columnNumber(column);
+	const existingTarget = Array.from(columns.getElementsByTagName('col'))
+		.map(element => element as Element)
+		.find(element => {
+			const min = parseInt(element.getAttribute('min') ?? '0', 10);
+			const max = parseInt(element.getAttribute('max') ?? '0', 10);
+			return min <= targetColumn && targetColumn <= max;
+		});
+	let target: Element;
+	if (
+		existingTarget &&
+		existingTarget.getAttribute('min') === existingTarget.getAttribute('max')
+	) {
+		target = existingTarget;
+	} else {
+		target = document.createElementNS(SPREADSHEET_NAMESPACE, 'col');
+		target.setAttribute('min', targetColumn.toString());
+		target.setAttribute('max', targetColumn.toString());
+		columns.appendChild(target);
+	}
+
+	target.setAttribute('width', ((pixels - 5) / 7).toString());
+	target.setAttribute('customWidth', '1');
+	target.removeAttribute('bestFit');
 };
 
 const setFormulaValue = (document: Document, address: string, value: number): void => {
@@ -211,6 +263,8 @@ const populateRows = (
 		);
 	});
 };
+
+const roundPoints = (points: number): number => Math.round(points * 100) / 100;
 
 const updateDimension = (document: Document): void => {
 	const dimension = document.getElementsByTagName('dimension')[0];
@@ -247,6 +301,10 @@ const updateCachedTotals = (
 	archive: Zippable,
 	report: api.member.goldstein.GoldsteinReport,
 ): void => {
+	const emergencyServicesRecorded = roundPoints(
+		report.emergencyServices.reduce((total, item) => total + item.points, 0),
+	);
+	const emergencyServicesPoints = Math.min(emergencyServicesRecorded, 40);
 	const staffPoints =
 		(report.staffPosition
 			? report.staffPosition.assignmentType === 'Command' ||
@@ -260,7 +318,7 @@ const updateCachedTotals = (
 	const professionalDevelopmentPoints = Math.min(professionalDevelopmentRecorded, 20);
 	const meetingPoints = Math.min(report.meetings.length, 25);
 	const pointValues = [
-		0,
+		emergencyServicesPoints,
 		0,
 		professionalDevelopmentPoints,
 		0,
@@ -277,7 +335,7 @@ const updateCachedTotals = (
 	});
 
 	const totals: { [sheet: string]: { [address: string]: number } } = {
-		ES: { A4: 0, A6: 0 },
+		ES: { A4: emergencyServicesRecorded, A6: emergencyServicesPoints },
 		PA: { A4: 0, A6: 0 },
 		PD: { A4: professionalDevelopmentRecorded, A6: professionalDevelopmentPoints },
 		LDTA: { A4: 0, A6: 0 },
@@ -322,7 +380,16 @@ export const populateGoldsteinWorkbook = (
 
 	editWorksheet(archive, 'ES', document => {
 		clearRows(document, ['A', 'B', 'C', 'D']);
-		setCellValue(document, 'D8', report.notes.emergencyServices);
+		report.emergencyServices.forEach((item, index) => {
+			const row = index + 8;
+			setCellValue(document, `A${row}`, excelDate(item.date), 'A8');
+			setCellValue(document, `B${row}`, item.description, 'B8');
+			setCellValue(document, `C${row}`, roundPoints(item.points), 'C8');
+			setCellValue(document, `D${row}`, item.note || undefined, 'D8');
+		});
+		if (!report.emergencyServices.length) {
+			setCellValue(document, 'D8', report.notes.emergencyServices);
+		}
 	});
 	editWorksheet(archive, 'PA', document => {
 		clearRows(document, ['A', 'B', 'C']);
@@ -356,6 +423,7 @@ export const populateGoldsteinWorkbook = (
 	});
 	editWorksheet(archive, 'Meetings', document => {
 		clearRows(document, ['A', 'B', 'C']);
+		setColumnWidthInPixels(document, 'C', 350);
 		populateRows(document, report.meetings, ['A', 'B', 'C']);
 	});
 	editWorksheet(archive, 'Comms', document => {

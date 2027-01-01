@@ -1,4 +1,8 @@
-import { getRecordDate } from '../../../api/member/goldstein';
+import {
+	getAirSortiePoints,
+	getRecordDate,
+	isQualifyingEmergencyServicesTask,
+} from '../../../api/member/goldsteinRules';
 
 describe('Goldstein report date handling', () => {
 	it('parses CAPWATCH ISO dates', () => {
@@ -16,5 +20,33 @@ describe('Goldstein report date handling', () => {
 		expect(getRecordDate('0001-01-01')).toBeNull();
 		expect(getRecordDate('')).toBeNull();
 		expect(getRecordDate(0)).toBeNull();
+	});
+
+	it('scores air sorties by reported hours and mission symbol', () => {
+		expect(getAirSortiePoints(1.4, 'A5')).toEqual(1.4);
+		expect(getAirSortiePoints(2, 'A1')).toEqual(3);
+		expect(getAirSortiePoints(2, 'c99')).toEqual(3);
+		expect(getAirSortiePoints(-1, 'A1')).toEqual(0);
+	});
+
+	it('recognizes completed or renewed ES specialty tasks conservatively', () => {
+		expect(
+			isQualifyingEmergencyServicesTask(
+				'Aircrew ES Specialty',
+				'Completion of the Mission Pilot specialty qualification',
+			),
+		).toBe(true);
+		expect(
+			isQualifyingEmergencyServicesTask(
+				'Ground Team Emergency Services Specialty',
+				'Renewal of the ground team qualification',
+			),
+		).toBe(true);
+		expect(
+			isQualifyingEmergencyServicesTask(
+				'Aircrew training',
+				'Attend mission pilot refresher training',
+			),
+		).toBe(false);
 	});
 });
